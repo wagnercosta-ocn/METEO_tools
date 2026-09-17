@@ -1,7 +1,19 @@
-#
+```r
+# ============================================================
 # Statistiques a partir de sortie de allgfopoint_test.f
 #
-# -------------------------------------------------------
+# Version modifiee :
+# - PNG = 811 x 402 pixels
+# - resolution = 300 dpi
+# - pas de legende integree dans quilt.plot()
+# - legende dans une zone graphique separee
+# - gestion explicite des marges
+# ============================================================
+
+
+# ------------------------------------------------------------
+# LIBRARIES
+# ------------------------------------------------------------
 
 library(fields)
 library(gplots,
@@ -11,38 +23,53 @@ library(sp)
 library(mapdata)
 library(maps)
 
-# -------------------------------------------------------
-# Lecture des données
-# -------------------------------------------------------
 
-donn = read.table("testcheck", header = FALSE, dec = ".")
+# ------------------------------------------------------------
+# PARAMETERS
+# ------------------------------------------------------------
 
-# résolution des données dans le plot (°)
-res = 0.7
+# Resolution des donnees dans le plot (deg)
+res <- 0.7
 
-# largeur des plots
-pwidth = 55
+# Taille des PNG en pixels
+pwidth  <- 811
+pheight <- 402
 
-# hauteur des plots
-pheight = 25
+# Resolution PNG
+png_res <- 300
 
-# min/max de la légende du biais
-Min_biais = -80
-Max_biais = 80
 
-# nb de couleurs pour le biais
-nbcol_biais = 30
+# ------------------------------------------------------------
+# COLOUR SCALES
+# ------------------------------------------------------------
 
-# min/max de la légende du si
-Min_si = 2
-Max_si = 22
+# Bias : en cm
+Min_biais <- -80
+Max_biais <- 80
+nbcol_biais <- 30
 
-# nb de couleurs pour le si
-nbcol_si = 18
+# Scatter Index : en %
+Min_si <- 2
+Max_si <- 22
+nbcol_si <- 18
 
-# IMPORTANT :
-# noms de colonnes uniques
-colnames(donn) = c(
+
+# ------------------------------------------------------------
+# READ DATA
+# ------------------------------------------------------------
+
+donn <- read.table(
+  "testcheck",
+  header = FALSE,
+  dec = "."
+)
+
+
+# ------------------------------------------------------------
+# COLUMN NAMES
+# ------------------------------------------------------------
+
+colnames(donn) <- c(
   "lon",
   "lat",
   "bias_mod1",
@@ -53,96 +80,158 @@ colnames(donn) = c(
   "obs"
 )
 
-# -------------------------------------------------------
-# Filtrage des données
-# -------------------------------------------------------
 
-# filtrage d'éventuel point non complet
-donn = donn[donn$model_mod1 > 0.5, ]
-donn = donn[donn$model_mod1 < 12, ]
+# ------------------------------------------------------------
+# FILTER DATA
+# ------------------------------------------------------------
 
-donn = donn[donn$model_mod2 > 0.5, ]
-donn = donn[donn$model_mod2 < 12, ]
+donn <- donn[
+  donn$model_mod1 > 0.5 &
+  donn$model_mod1 < 12 &
+  donn$model_mod2 > 0.5 &
+  donn$model_mod2 < 12 &
+  donn$obs        > 0.5 &
+  donn$obs        < 12,
+]
 
-donn = donn[donn$obs > 0.5, ]
-donn = donn[donn$obs < 12, ]
 
-# -------------------------------------------------------
-# Filtrage des données aberrantes
-# -------------------------------------------------------
+# ------------------------------------------------------------
+# REMOVE OUTLIERS
+# ------------------------------------------------------------
 
-print("% données aberrantes")
+cat("\n% donnees aberrantes\n")
 
-hsmin = apply(abs(donn[, c("bias_mod1", "bias_mod2")]), 1, min)
+hsmin <- apply(
+  abs(donn[, c("bias_mod1", "bias_mod2")]),
+  1,
+  min
+)
 
-print(sum(hsmin > 3) / length(hsmin))
+pct_outliers <- sum(hsmin > 3, na.rm = TRUE) /
+                sum(!is.na(hsmin))
 
-donn = donn[hsmin <= 3, ]
+print(pct_outliers)
 
-# -------------------------------------------------------
-# Quelques stats
-# -------------------------------------------------------
+donn <- donn[
+  !is.na(hsmin) &
+  hsmin <= 3,
+]
 
-print("Population")
-print(length(donn[,1]))
 
-print("Biais des modeles")
-print(round(
-  sapply(donn[, c("bias_mod1", "bias_mod2")], mean),
-  2
-))
+# ------------------------------------------------------------
+# BASIC STATISTICS
+# ------------------------------------------------------------
 
-print("RMSE")
-print(round(
-  sqrt(sapply(
-    donn[, c("bias_mod1", "bias_mod2")]^2,
-    mean
-  )),
-  3
-))
+cat("\nPopulation\n")
+print(nrow(donn))
 
-print("RMSE(%)")
-print(round(
-  sqrt(sapply(
-    donn[, c("bias_mod1", "bias_mod2")]^2,
-    mean
-  )) / mean(donn$obs, na.rm = TRUE),
-  3
-))
 
-print("correlation")
-print(round(
-  sapply(
-    donn[, c("model_mod1", "model_mod2")],
-    cor,
-    donn$obs
+cat("\nBiais des modeles\n")
+
+print(
+  round(
+    sapply(
+      donn[, c("bias_mod1", "bias_mod2")],
+      mean,
+      na.rm = TRUE
+    ),
+    2
+  )
+)
+
+
+cat("\nRMSE\n")
+
+print(
+  round(
+    sqrt(
+      sapply(
+        donn[, c("bias_mod1", "bias_mod2")]^2,
+        mean,
+        na.rm = TRUE
+      )
+    ),
+    3
+  )
+)
+
+
+cat("\nRMSE (%)\n")
+
+print(
+  round(
+    sqrt(
+      sapply(
+        donn[, c("bias_mod1", "bias_mod2")]^2,
+        mean,
+        na.rm = TRUE
+      )
+    ) /
+    mean(donn$obs, na.rm = TRUE),
+    3
+  )
+)
+
+
+cat("\nCorrelation\n")
+
+print(
+  round(
+    sapply(
+      donn[, c("model_mod1", "model_mod2")],
+      function(x) cor(
+        x,
+        donn$obs,
+        use = "complete.obs"
+      )
+    ),
+    3
+  )
+)
+
+
+cat("\nScatter Index\n")
+
+print(
+  round(
+    sapply(
+      donn[, c("bias_mod1", "bias_mod2")],
+      sd,
+      na.rm = TRUE
+    ) /
+    mean(donn$obs, na.rm = TRUE),
+    3
+  )
+)
+
+
+# ============================================================
+# SCATTER PLOTS
+# ============================================================
+
+# ------------------------------------------------------------
+# Maximum value for axes
+# ------------------------------------------------------------
+
+maxhs <- trunc(
+  max(
+    donn$model_mod1,
+    donn$model_mod2,
+    donn$obs,
+    na.rm = TRUE
+  )
+) + 2
+
+
+# ------------------------------------------------------------
+# 2D HISTOGRAMS
+# ------------------------------------------------------------
+
+h1 <- hist2d(
+  data.frame(
+    obs = donn$obs,
+    model = donn$model_mod1
   ),
-  3
-))
-
-print("Scatter Index")
-print(round(
-  sapply(
-    donn[, c("bias_mod1", "bias_mod2")],
-    sd
-  ) / mean(donn$obs, na.rm = TRUE),
-  3
-))
-
-# -------------------------------------------------------
-# Tracé des scatterplots
-# -------------------------------------------------------
-
-# max de hs pour les axes
-maxhs = trunc(max(
-  max(donn$model_mod1),
-  max(donn$model_mod2),
-  max(donn$obs, na.rm = TRUE)
-)) + 2
-
-# histogrammes 2D
-h1 = hist2d(
-  data.frame(donn$obs, donn$model_mod1),
   nbins = 30,
   col = tim.colors(25),
   FUN = function(x) log(length(x)),
@@ -151,8 +240,12 @@ h1 = hist2d(
   same.scale = TRUE
 )
 
-h2 = hist2d(
-  data.frame(donn$obs, donn$model_mod2),
+
+h2 <- hist2d(
+  data.frame(
+    obs = donn$obs,
+    model = donn$model_mod2
+  ),
   nbins = 30,
   col = tim.colors(25),
   FUN = function(x) log(length(x)),
@@ -161,380 +254,638 @@ h2 = hist2d(
   same.scale = TRUE
 )
 
-maxfreq = round(exp(max(h1$counts, h2$counts, na.rm = TRUE)), 0) + 1
 
-pal = exp(seq(
-  from = log(1),
-  to = log(maxfreq),
-  length.out = 26
-))
-
-# -------------------------------------------------------
-# Scatter MOD1
-# -------------------------------------------------------
-
-png(
-  "scatter_mod1.png",
-  width = pwidth,
-  height = pheight,
-  res = 300
-)
-
-par(mar = c(9,4,2,1))
-
-hist2d(
-  data.frame(donn$obs, donn$model_mod1),
-  nbins = 30,
-  col = tim.colors(25),
-  FUN = function(x) log(length(x)),
-  xlim = c(0, maxhs),
-  ylim = c(0, maxhs),
-  same.scale = TRUE,
-  xlab = "Altimeter wave height (m)",
-  ylab = "Model1 (m)"
-)
-
-abline(a = 0, b = 1, col = "black")
-
-orth = prcomp(~ donn$obs + donn$model_mod1)
-
-slope = orth$rotation[2,1] / orth$rotation[1,1]
-
-interc = orth$center[2] - slope * orth$center[1]
-
-print("Slope")
-print(slope)
-
-print("Intercept")
-print(interc)
-
-abline(a = interc, b = slope, col = "red")
-
-image.plot(
-  h1,
-  col = tim.colors(25),
-  breaks = log(pal),
-  attr = 1,
-  legend.only = TRUE,
-  zlim = c(0, log(maxfreq)),
-  horizontal = TRUE,
-  nlevel = 25,
-  axis.args = list(
-    cex.axis = 1.5,
-    at = log(pal[seq(1, length(pal), 5)]),
-    labels = round(pal[seq(1, length(pal), 5)])
+maxfreq <- round(
+  exp(
+    max(
+      h1$counts,
+      h2$counts,
+      na.rm = TRUE
+    )
   ),
-  legend.width = 1.5
+  0
+) + 1
+
+
+pal <- exp(
+  seq(
+    log(1),
+    log(maxfreq),
+    length.out = 26
+  )
 )
 
-dev.off()
 
-# -------------------------------------------------------
-# Scatter MOD2
-# -------------------------------------------------------
+# ------------------------------------------------------------
+# FUNCTION FOR SCATTER PLOTS
+# ------------------------------------------------------------
 
-png(
-  "scatter_mod2.png",
-  width = pwidth,
-  height = pheight,
-  res = 500
+make_scatter <- function(
+    filename,
+    model_column,
+    model_name,
+    hist_object
+) {
+
+  png(
+    filename,
+    width = pwidth,
+    height = pheight,
+    units = "px",
+    res = png_res
+  )
+
+
+  # ----------------------------------------------------------
+  # IMPORTANT:
+  #
+  # Main plot on the left
+  # Legend on the right
+  #
+  # This avoids image.plot trying to use the plot margins.
+  # ----------------------------------------------------------
+
+  layout(
+    matrix(
+      c(1, 2),
+      nrow = 1,
+      ncol = 2
+    ),
+    widths = c(4.5, 1)
+  )
+
+
+  # ----------------------------------------------------------
+  # MAIN SCATTER PLOT
+  # ----------------------------------------------------------
+
+  par(
+    mar = c(4, 4, 2, 1)
+  )
+
+
+  hist2d(
+    data.frame(
+      donn$obs,
+      donn[[model_column]]
+    ),
+    nbins = 30,
+    col = tim.colors(25),
+    FUN = function(x) log(length(x)),
+    xlim = c(0, maxhs),
+    ylim = c(0, maxhs),
+    same.scale = TRUE,
+    xlab = "Altimeter wave height (m)",
+    ylab = paste0(model_name, " (m)"),
+    add.legend = FALSE
+  )
+
+
+  # 1:1 line
+  abline(
+    a = 0,
+    b = 1,
+    col = "black",
+    lwd = 1.5
+  )
+
+
+  # ----------------------------------------------------------
+  # ORTHOGONAL REGRESSION
+  # ----------------------------------------------------------
+
+  orth <- prcomp(
+    cbind(
+      donn$obs,
+      donn[[model_column]]
+    ),
+    center = TRUE,
+    scale. = FALSE
+  )
+
+
+  slope <- orth$rotation[2, 1] /
+           orth$rotation[1, 1]
+
+
+  interc <- orth$center[2] -
+            slope * orth$center[1]
+
+
+  cat("\n")
+  cat(model_name, "\n")
+
+  cat("Slope\n")
+  print(slope)
+
+  cat("Intercept\n")
+  print(interc)
+
+
+  abline(
+    a = interc,
+    b = slope,
+    col = "red",
+    lwd = 1.5
+  )
+
+
+  # ----------------------------------------------------------
+  # LEGEND PANEL
+  # ----------------------------------------------------------
+
+  par(
+    mar = c(4, 1, 2, 3)
+  )
+
+
+  image.plot(
+    hist_object,
+    col = tim.colors(25),
+    breaks = log(pal),
+    attr = 1,
+    legend.only = TRUE,
+    zlim = c(0, log(maxfreq)),
+    horizontal = FALSE,
+    nlevel = 25,
+    axis.args = list(
+      cex.axis = 0.8,
+      at = log(
+        pal[
+          seq(
+            1,
+            length(pal),
+            by = 5
+          )
+        ]
+      ),
+      labels = round(
+        pal[
+          seq(
+            1,
+            length(pal),
+            by = 5
+          )
+        ]
+      )
+    ),
+    legend.width = 1.2
+  )
+
+
+  dev.off()
+}
+
+
+# ------------------------------------------------------------
+# SCATTER MOD1
+# ------------------------------------------------------------
+
+make_scatter(
+  filename = "scatter_mod1.png",
+  model_column = "model_mod1",
+  model_name = "Model1",
+  hist_object = h1
 )
 
-par(mar = c(9,4,2,1))
 
-hist2d(
-  data.frame(donn$obs, donn$model_mod2),
-  nbins = 30,
-  col = tim.colors(25),
-  FUN = function(x) log(length(x)),
-  xlim = c(0, maxhs),
-  ylim = c(0, maxhs),
-  same.scale = TRUE,
-  xlab = "Altimeter wave height (m)",
-  ylab = "Model2 (m)"
+# ------------------------------------------------------------
+# SCATTER MOD2
+# ------------------------------------------------------------
+
+make_scatter(
+  filename = "scatter_mod2.png",
+  model_column = "model_mod2",
+  model_name = "Model2",
+  hist_object = h2
 )
 
-abline(a = 0, b = 1, col = "black")
 
-orth = prcomp(~ donn$obs + donn$model_mod2)
+# ============================================================
+# GEOGRAPHICAL STATISTICS
+# ============================================================
 
-slope = orth$rotation[2,1] / orth$rotation[1,1]
 
-interc = orth$center[2] - slope * orth$center[1]
+# ------------------------------------------------------------
+# Longitude conversion
+# ------------------------------------------------------------
 
-print("Slope")
-print(slope)
-
-print("Intercept")
-print(interc)
-
-abline(a = interc, b = slope, col = "red")
-
-image.plot(
-  h2,
-  col = tim.colors(25),
-  breaks = log(pal),
-  attr = 1,
-  legend.only = TRUE,
-  zlim = c(0, log(maxfreq)),
-  horizontal = TRUE,
-  nlevel = 25,
-  axis.args = list(
-    cex.axis = 1.5,
-    at = log(pal[seq(1, length(pal), 5)]),
-    labels = round(pal[seq(1, length(pal), 5)])
-  ),
-  legend.width = 1.5
-)
-
-dev.off()
-
-# -------------------------------------------------------
-# Calcul des stats géographiques
-# -------------------------------------------------------
-
-donn$count = 1
-
-# scatter index
-moy_mod1 = aggregate(
-  donn$bias_mod1,
-  by = list(donn$lon, donn$lat),
-  sd,
-  na.rm = TRUE
-)
-
-moy_mod2 = aggregate(
-  donn$bias_mod2,
-  by = list(donn$lon, donn$lat),
-  sd,
-  na.rm = TRUE
-)
-
-# biais
-biais_mod1 = aggregate(
-  donn$bias_mod1,
-  by = list(donn$lon, donn$lat),
-  mean
-)
-
-biais_mod2 = aggregate(
-  donn$bias_mod2,
-  by = list(donn$lon, donn$lat),
-  mean
-)
-
-moy_obs = aggregate(
-  donn$obs,
-  by = list(donn$lon, donn$lat),
-  mean,
-  na.rm = TRUE
-)
-
-compt = aggregate(
-  donn$count,
-  by = list(donn$lon, donn$lat),
-  sum
-)
-
-# -------------------------------------------------------
-# Construction du nouveau dataframe
-# -------------------------------------------------------
-
-donn = data.frame(
-  lon  = moy_obs[,1],
-  lat  = moy_obs[,2],
-  b1   = round(biais_mod1[,3], 2),
-  b2   = round(biais_mod2[,3], 2),
-  si1  = round(moy_mod1[,3] / moy_obs[,3], 2),
-  si2  = round(moy_mod2[,3] / moy_obs[,3], 2),
-  npts = compt[,3],
-  obs  = moy_obs[,3]
-)
-
-# -------------------------------------------------------
-# IMPORTANT :
-# conversion longitude AVANT min/max
-# -------------------------------------------------------
-
-donn$lon[donn$lon > 180] =
+donn$lon[donn$lon > 180] <-
   donn$lon[donn$lon > 180] - 360
 
-# arrondi pour éviter les problèmes
-# de précision numérique
-donn$lon = round(donn$lon, 3)
-donn$lat = round(donn$lat, 3)
 
-latmin = min(donn$lat, na.rm = TRUE)
-latmax = max(donn$lat, na.rm = TRUE)
+# Round coordinates
+donn$lon <- round(donn$lon, 3)
+donn$lat <- round(donn$lat, 3)
 
-lonmin = min(donn$lon, na.rm = TRUE)
-lonmax = max(donn$lon, na.rm = TRUE)
 
-# -------------------------------------------------------
-# IMPORTANT :
-# PAS de gridded(donn)=TRUE
-# quilt.plot fonctionne avec des points
-# irréguliers
-# -------------------------------------------------------
+# ------------------------------------------------------------
+# Number of observations
+# ------------------------------------------------------------
 
-coordinates(donn) = c("lon", "lat")
+donn$count <- 1
 
-# -------------------------------------------------------
-# Tracé des biais
-# -------------------------------------------------------
 
-tik = seq(
+# ------------------------------------------------------------
+# AGGREGATION
+# ------------------------------------------------------------
+
+moy_mod1 <- aggregate(
+  bias_mod1 ~ lon + lat,
+  data = donn,
+  FUN = sd,
+  na.rm = TRUE
+)
+
+names(moy_mod1)[3] <- "sd1"
+
+
+moy_mod2 <- aggregate(
+  bias_mod2 ~ lon + lat,
+  data = donn,
+  FUN = sd,
+  na.rm = TRUE
+)
+
+names(moy_mod2)[3] <- "sd2"
+
+
+biais_mod1 <- aggregate(
+  bias_mod1 ~ lon + lat,
+  data = donn,
+  FUN = mean,
+  na.rm = TRUE
+)
+
+names(biais_mod1)[3] <- "b1"
+
+
+biais_mod2 <- aggregate(
+  bias_mod2 ~ lon + lat,
+  data = donn,
+  FUN = mean,
+  na.rm = TRUE
+)
+
+names(biais_mod2)[3] <- "b2"
+
+
+moy_obs <- aggregate(
+  obs ~ lon + lat,
+  data = donn,
+  FUN = mean,
+  na.rm = TRUE
+)
+
+names(moy_obs)[3] <- "obs"
+
+
+compt <- aggregate(
+  count ~ lon + lat,
+  data = donn,
+  FUN = sum,
+  na.rm = TRUE
+)
+
+names(compt)[3] <- "npts"
+
+
+# ------------------------------------------------------------
+# MERGE ALL GRIDS BY LON/LAT
+# ------------------------------------------------------------
+
+geo <- merge(
+  moy_obs,
+  biais_mod1,
+  by = c("lon", "lat")
+)
+
+geo <- merge(
+  geo,
+  biais_mod2,
+  by = c("lon", "lat")
+)
+
+geo <- merge(
+  geo,
+  moy_mod1,
+  by = c("lon", "lat")
+)
+
+geo <- merge(
+  geo,
+  moy_mod2,
+  by = c("lon", "lat")
+)
+
+geo <- merge(
+  geo,
+  compt,
+  by = c("lon", "lat")
+)
+
+
+# ------------------------------------------------------------
+# SCATTER INDEX
+#
+# SI = standard deviation of bias / mean observation
+# ------------------------------------------------------------
+
+geo$si1 <- geo$sd1 / geo$obs
+geo$si2 <- geo$sd2 / geo$obs
+
+
+# ------------------------------------------------------------
+# CONVERT TO DISPLAY UNITS
+# ------------------------------------------------------------
+
+# Bias: m -> cm
+geo$b1 <- 100 * geo$b1
+geo$b2 <- 100 * geo$b2
+
+
+# Scatter Index: fraction -> %
+geo$si1 <- 100 * geo$si1
+geo$si2 <- 100 * geo$si2
+
+
+# ------------------------------------------------------------
+# REMOVE INVALID VALUES
+# ------------------------------------------------------------
+
+geo_b1 <- geo[
+  is.finite(geo$b1),
+]
+
+geo_b2 <- geo[
+  is.finite(geo$b2),
+]
+
+geo_si1 <- geo[
+  is.finite(geo$si1),
+]
+
+geo_si2 <- geo[
+  is.finite(geo$si2),
+]
+
+
+# ------------------------------------------------------------
+# SPATIAL OBJECT
+# ------------------------------------------------------------
+
+coordinates(geo_b1) <- c(
+  "lon",
+  "lat"
+)
+
+coordinates(geo_b2) <- c(
+  "lon",
+  "lat"
+)
+
+coordinates(geo_si1) <- c(
+  "lon",
+  "lat"
+)
+
+coordinates(geo_si2) <- c(
+  "lon",
+  "lat"
+)
+
+
+# ============================================================
+# COLOUR PALETTES
+# ============================================================
+
+
+# ------------------------------------------------------------
+# BIAS
+# ------------------------------------------------------------
+
+tik_bias <- seq(
   Min_biais,
   Max_biais,
-  length = nbcol_biais + 1
+  length.out = nbcol_biais + 1
 )
 
-colors = brewer.pal(10, "RdBu")
 
-mypal = colorRampPalette(colors)
-
-# suppression des NA
-donn = donn[!is.na(donn$b1), ]
-donn = donn[!is.na(donn$b2), ]
-
-# passage en cm
-donn$b1 = 100 * donn$b1
-donn$b2 = 100 * donn$b2
-
-# -------------------------------------------------------
-# Biais MOD1
-# -------------------------------------------------------
-
-png(
-  "biais_mod1.png",
-  width = pwidth,
-  height = pheight,
-  res = 500
-)
-par(mar = c(4,4,2,1))
-#par(mar = c(2,2,1,1))
-
-quilt.plot(
-  coordinates(donn),
-  donn$b1,
-  col = rev(mypal(nbcol_biais)),
-  breaks = tik,
-  zlim = c(Min_biais, Max_biais),
-  axes = TRUE,
-  legend.lab = "Bias in cm"
+colors_bias <- brewer.pal(
+  10,
+  "RdBu"
 )
 
-map('worldHires',
-    add = TRUE,
-    col = "black",
-    fill = FALSE)
-
-dev.off()
-
-# -------------------------------------------------------
-# Biais MOD2
-# -------------------------------------------------------
-
-png(
-  "biais_mod2.png",
-  width = pwidth,
-  height = pheight,
-  res = 500
-)
-par(mar = c(4,4,2,1))
-#par(mar = c(2,2,1,1))
-
-quilt.plot(
-  coordinates(donn),
-  donn$b2,
-  col = rev(mypal(nbcol_biais)),
-  breaks = tik,
-  zlim = c(Min_biais, Max_biais),
-  axes = TRUE,
-  legend.lab = "Bias in cm"
+mypal_bias <- colorRampPalette(
+  colors_bias
 )
 
-map('worldHires',
-    add = TRUE,
-    col = "black",
-    fill = FALSE)
+col_bias <- rev(
+  mypal_bias(nbcol_biais)
+)
 
-dev.off()
 
-# -------------------------------------------------------
-# Tracé des scatter index
-# -------------------------------------------------------
+# ------------------------------------------------------------
+# SCATTER INDEX
+# ------------------------------------------------------------
 
-tik = seq(
+tik_si <- seq(
   Min_si,
   Max_si,
-  length = nbcol_si + 1
+  length.out = nbcol_si + 1
 )
 
-# suppression des NA
-donn = donn[!is.na(donn$si1), ]
-donn = donn[!is.na(donn$si2), ]
+col_si <- tim.colors(
+  nbcol_si
+)
 
-# passage en %
-donn$si1 = 100 * donn$si1
-donn$si2 = 100 * donn$si2
 
-# -------------------------------------------------------
+# ============================================================
+# FUNCTION FOR GEOGRAPHICAL MAPS
+# ============================================================
+
+make_map <- function(
+    filename,
+    spatial_object,
+    variable,
+    colours,
+    breaks,
+    zlim,
+    legend_label
+) {
+
+
+  png(
+    filename,
+    width = pwidth,
+    height = pheight,
+    units = "px",
+    res = png_res
+  )
+
+
+  # ----------------------------------------------------------
+  # IMPORTANT:
+  #
+  # Two independent plotting regions:
+  #
+  # left  = map
+  # right = legend
+  #
+  # quilt.plot DOES NOT draw its own legend.
+  # ----------------------------------------------------------
+
+  layout(
+    matrix(
+      c(1, 2),
+      nrow = 1,
+      ncol = 2
+    ),
+    widths = c(4.8, 1)
+  )
+
+
+  # ----------------------------------------------------------
+  # MAP
+  # ----------------------------------------------------------
+
+  par(
+    mar = c(3, 3, 2, 1)
+  )
+
+
+  quilt.plot(
+    coordinates(spatial_object),
+    variable,
+    col = colours,
+    breaks = breaks,
+    zlim = zlim,
+    axes = TRUE,
+    add.legend = FALSE,
+    na.rm = TRUE
+  )
+
+
+  # ----------------------------------------------------------
+  # WORLD MAP
+  # ----------------------------------------------------------
+
+  map(
+    "worldHires",
+    add = TRUE,
+    col = "black",
+    fill = FALSE
+  )
+
+
+  # ----------------------------------------------------------
+  # LEGEND
+  # ----------------------------------------------------------
+
+  par(
+    mar = c(3, 1, 2, 3)
+  )
+
+
+  image.plot(
+    zlim = zlim,
+    col = colours,
+    breaks = breaks,
+    legend.only = TRUE,
+    vertical = TRUE,
+    horizontal = FALSE,
+    nlevel = length(colours),
+    legend.lab = legend_label,
+    legend.line = 2,
+    legend.width = 1.2,
+    axis.args = list(
+      cex.axis = 0.75
+    )
+  )
+
+
+  dev.off()
+}
+
+
+# ============================================================
+# BIAS MOD1
+# ============================================================
+
+make_map(
+  filename = "biais_mod1.png",
+  spatial_object = geo_b1,
+  variable = geo_b1$b1,
+  colours = col_bias,
+  breaks = tik_bias,
+  zlim = c(
+    Min_biais,
+    Max_biais
+  ),
+  legend_label = "Bias in cm"
+)
+
+
+# ============================================================
+# BIAS MOD2
+# ============================================================
+
+make_map(
+  filename = "biais_mod2.png",
+  spatial_object = geo_b2,
+  variable = geo_b2$b2,
+  colours = col_bias,
+  breaks = tik_bias,
+  zlim = c(
+    Min_biais,
+    Max_biais
+  ),
+  legend_label = "Bias in cm"
+)
+
+
+# ============================================================
 # SI MOD1
-# -------------------------------------------------------
+# ============================================================
 
-png(
-  "si_mod1.png",
-  width = pwidth,
-  height = pheight,
-  res = 500
-)
-par(mar = c(4,4,2,1))
-#par(mar = c(2,2,1,1))
-
-quilt.plot(
-  coordinates(donn),
-  donn$si1,
-  col = tim.colors(nbcol_si),
-  breaks = tik,
-  zlim = c(Min_si, Max_si),
-  axes = TRUE,
-  legend.lab = "SI in %"
+make_map(
+  filename = "si_mod1.png",
+  spatial_object = geo_si1,
+  variable = geo_si1$si1,
+  colours = col_si,
+  breaks = tik_si,
+  zlim = c(
+    Min_si,
+    Max_si
+  ),
+  legend_label = "SI in %"
 )
 
-map('worldHires',
-    add = TRUE,
-    col = "black",
-    fill = FALSE)
 
-dev.off()
-
-# -------------------------------------------------------
+# ============================================================
 # SI MOD2
-# -------------------------------------------------------
+# ============================================================
 
-png(
-  "si_mod2.png",
-  width = pwidth,
-  height = pheight,
-  res = 500
-)
-par(mar = c(4,4,2,1))
-#par(mar = c(2,2,1,1))
-
-quilt.plot(
-  coordinates(donn),
-  donn$si2,
-  col = tim.colors(nbcol_si),
-  breaks = tik,
-  zlim = c(Min_si, Max_si),
-  axes = TRUE,
-  legend.lab = "SI in %"
+make_map(
+  filename = "si_mod2.png",
+  spatial_object = geo_si2,
+  variable = geo_si2$si2,
+  colours = col_si,
+  breaks = tik_si,
+  zlim = c(
+    Min_si,
+    Max_si
+  ),
+  legend_label = "SI in %"
 )
 
-map('worldHires',
-    add = TRUE,
-    col = "black",
-    fill = FALSE)
 
-dev.off()
+# ============================================================
+# END
+# ============================================================
+
+cat("\n")
+cat("====================================================\n")
+cat("Plots successfully generated.\n")
+cat("====================================================\n")
+
