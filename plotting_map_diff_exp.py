@@ -11,33 +11,23 @@ import cartopy.feature as cfeature
 # 1. USER CONFIGURATION
 # ============================================================
 
-# NetCDF file
-NC_FILE = "differences_experiments.nc"
-
-# Data organization:
-# "experiment_dimension" -> one variable containing 3 experiments
-# "separate_variables"   -> one variable per experiment
-
-DATA_MODE = "experiment_dimension"
-
-# If DATA_MODE = "experiment_dimension"
-DATA_VAR = "diff_swh"
-EXP_DIM = "experiment"
-
-# Experiment names/values in the NetCDF file
-EXPERIMENTS = [
-    "experiment_1",
-    "experiment_2",
-    "experiment_3"
+# Three independent NetCDF files
+NC_FILES = [
+    "experiment_1.nc",
+    "experiment_2.nc",
+    "experiment_3.nc"
 ]
 
-# If DATA_MODE = "separate_variables"
-# Dictionary: panel title -> NetCDF variable name
-VARIABLES = {
-    "Experiment 1": "diff_swh_exp1",
-    "Experiment 2": "diff_swh_exp2",
-    "Experiment 3": "diff_swh_exp3"
-}
+# Titles displayed above each map
+EXPERIMENT_NAMES = [
+    "Experiment 1",
+    "Experiment 2",
+    "Experiment 3"
+]
+
+# Variable containing the already calculated difference
+# Change this to the actual variable name in your NetCDF files
+DATA_VAR = "swh_tm02_difference"
 
 # Geographic coordinates
 LON_NAME = "longitude"
@@ -51,28 +41,26 @@ VMIN = -0.08
 VMAX = 0.08
 COLOR_MAP = "jet"
 
-# Colorbar
 COLORBAR_LABEL = "Difference in SWH (m)"
 COLORBAR_TICKS = np.arange(-0.08, 0.081, 0.02)
-
-# Output
-OUTPUT_DIR = "figures"
-os.makedirs(OUTPUT_DIR, exist_ok=True)
-
-# Figure quality
-DPI = 600
-FONT = "Arial"
-
-# Figure dimensions (inches)
-SINGLE_FIGSIZE = (7, 6)
-MULTI_FIGSIZE = (15, 5.5)
 
 # Geographic grid spacing
 LON_INTERVAL = 5
 LAT_INTERVAL = 5
 
+# Output directory
+OUTPUT_DIR = "figures"
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+# Publication quality
+DPI = 600
+FONT = "Arial"
+
+SINGLE_FIGSIZE = (7, 6)
+MULTI_FIGSIZE = (15, 5.5)
+
 # ============================================================
-# 2. MATPLOTLIB PUBLICATION SETTINGS
+# 2. MATPLOTLIB SETTINGS
 # ============================================================
 
 plt.rcParams.update({
@@ -84,56 +72,32 @@ plt.rcParams.update({
     "ytick.labelsize": 10,
     "axes.linewidth": 0.8,
     "savefig.dpi": DPI,
-    "savefig.bbox": "tight",
     "pdf.fonttype": 42,
     "ps.fonttype": 42
 })
 
 # ============================================================
-# 3. READ NETCDF
+# 3. READ AND PREPARE NETCDF DATA
 # ============================================================
 
-ds = xr.open_dataset(NC_FILE)
+def load_experiment(nc_file):
 
-print(ds)
-print("\nAvailable variables:")
-print(list(ds.data_vars))
+    ds = xr.open_dataset(nc_file)
 
-# ============================================================
-# 4. EXTRACT EXPERIMENT DATA
-# ============================================================
+    print(f"\nReading: {nc_file}")
+    print(ds)
 
-experiment_data = {}
-
-if DATA_MODE == "experiment_dimension":
-
+    # Read the variable containing the difference
     da = ds[DATA_VAR]
 
-    for exp in EXPERIMENTS:
+    # Remove singleton dimensions, if present
+    da = da.squeeze(drop=True)
 
-        experiment_data[exp] = da.sel(
-            {EXP_DIM: exp}
-        )
-
-elif DATA_MODE == "separate_variables":
-
-    for title, variable in VARIABLES.items():
-
-        experiment_data[title] = ds[variable]
-
-else:
-    raise ValueError("Invalid DATA_MODE")
-
-# ============================================================
-# 5. PREPARE COORDINATES AND DATA
-# ============================================================
-
-def prepare_data(da):
-
+    # Geographic coordinates
     lon = ds[LON_NAME]
     lat = ds[LAT_NAME]
 
-    # Case 1: Regular geographic grid (1D coordinates)
+    # Case 1: Regular grid (1D longitude and latitude)
     if lon.ndim == 1 and lat.ndim == 1:
 
         da = da.transpose(LAT_NAME, LON_NAME)
@@ -142,7 +106,7 @@ def prepare_data(da):
         y = lat.values
         z = da.values
 
-    # Case 2: Curvilinear geographic grid (2D coordinates)
+    # Case 2: Curvilinear grid (2D longitude and latitude)
     elif lon.ndim == 2 and lat.ndim == 2:
 
         spatial_dims = lon.dims
@@ -154,25 +118,39 @@ def prepare_data(da):
         z = da.values
 
     else:
+        ds.close()
         raise ValueError(
-            "Unsupported coordinate configuration. "
-            "Longitude and latitude must both be 1D or 2D."
+            f"Unsupported coordinate structure in {nc_file}"
         )
 
-    # Mask invalid values
+    # Check that the data have the expected dimensions
+    if z.ndim != 2:
+        ds.close()
+        raise ValueError(
+            f"Expected a 2D field in {nc_file}, got shape {z.shape}"
+        )
+
+    # Mask NaN and infinite values
     z = np.ma.masked_invalid(z)
+
+    ds.close()
 
     return x, y, z
 
 # ============================================================
-# 6. MAP DRAWING FUNCTION
+# 4. MAP DRAWING FUNCTION
 # ============================================================
 
-def draw_map(ax, da, title, panel_label=None):
+def draw_map(ax, x, y, z, title, panel_label=None):
 
-    x, y, z = prepare_data(da)
+    # Land background
+    ax.add_feature(
+        cfeature.LAND,
+        facecolor="lightgray",
+        zorder=0
+    )
 
-    # Plot spatial field
+    # Plot difference field
     mesh = ax.pcolormesh(
         x,
         y,
@@ -182,40 +160,30 @@ def draw_map(ax, da, title, panel_label=None):
         vmax=VMAX,
         shading="auto",
         transform=ccrs.PlateCarree(),
-        rasterized=True
+        rasterized=True,
+        zorder=1
     )
 
-    # Geographic extent
-    if MAP_EXTENT is not None:
-        ax.set_extent(
-            MAP_EXTENT,
-            crs=ccrs.PlateCarree()
-        )
+    # Map extent
+    ax.set_extent(
+        MAP_EXTENT,
+        crs=ccrs.PlateCarree()
+    )
 
-    # Coastlines and borders
+    # Coastlines
     ax.coastlines(
         resolution="10m",
         linewidth=0.8,
-        color="black"
+        color="black",
+        zorder=3
     )
 
+    # Country borders
     ax.add_feature(
         cfeature.BORDERS,
         linewidth=0.5,
-        edgecolor="gray"
-    )
-
-    # Land and ocean background
-    ax.add_feature(
-        cfeature.LAND,
-        facecolor="lightgray",
-        zorder=0
-    )
-
-    ax.add_feature(
-        cfeature.OCEAN,
-        facecolor="white",
-        zorder=0
+        edgecolor="gray",
+        zorder=3
     )
 
     # Geographic gridlines
@@ -238,10 +206,11 @@ def draw_map(ax, da, title, panel_label=None):
 
     gl.top_labels = False
     gl.right_labels = False
+
     gl.xlabel_style = {"size": 9}
     gl.ylabel_style = {"size": 9}
 
-    # Panel title
+    # Experiment title
     ax.set_title(title, pad=12)
 
     # Panel label (A, B, C)
@@ -256,17 +225,36 @@ def draw_map(ax, da, title, panel_label=None):
             fontweight="bold",
             va="top",
             ha="left",
-            zorder=10
+            zorder=4
         )
 
     return mesh
 
 # ============================================================
-# 7. INDIVIDUAL MAPS
+# 5. LOAD ALL THREE EXPERIMENTS
 # ============================================================
 
-for i, (title, da) in enumerate(
-    experiment_data.items()
+if not (
+    len(NC_FILES) == len(EXPERIMENT_NAMES) == 3
+):
+    raise ValueError(
+        "Please provide exactly three NetCDF files and titles."
+    )
+
+experiment_data = []
+
+for nc_file in NC_FILES:
+
+    x, y, z = load_experiment(nc_file)
+
+    experiment_data.append((x, y, z))
+
+# ============================================================
+# 6. INDIVIDUAL MAPS
+# ============================================================
+
+for i, ((x, y, z), title) in enumerate(
+    zip(experiment_data, EXPERIMENT_NAMES)
 ):
 
     fig = plt.figure(figsize=SINGLE_FIGSIZE)
@@ -278,12 +266,14 @@ for i, (title, da) in enumerate(
 
     mesh = draw_map(
         ax,
-        da,
+        x,
+        y,
+        z,
         title,
         panel_label=chr(65 + i)
     )
 
-    # Individual horizontal colorbar
+    # Horizontal colorbar
     cax = fig.add_axes([0.18, 0.10, 0.64, 0.035])
 
     cbar = fig.colorbar(
@@ -302,7 +292,7 @@ for i, (title, da) in enumerate(
 
     cbar.ax.tick_params(labelsize=10)
 
-    # Save
+    # Save individual figures
     filename = f"experiment_{i+1}"
 
     fig.savefig(
@@ -318,10 +308,10 @@ for i, (title, da) in enumerate(
 
     plt.close(fig)
 
-    print(f"Saved individual map: {filename}")
+    print(f"Saved: {filename}")
 
 # ============================================================
-# 8. MULTIPANEL FIGURE (1 ROW x 3 COLUMNS)
+# 7. MULTIPANEL FIGURE (1 ROW x 3 COLUMNS)
 # ============================================================
 
 fig, axes = plt.subplots(
@@ -333,7 +323,6 @@ fig, axes = plt.subplots(
     }
 )
 
-# Adjust panel spacing
 fig.subplots_adjust(
     left=0.06,
     right=0.98,
@@ -342,30 +331,29 @@ fig.subplots_adjust(
     wspace=0.12
 )
 
-# Draw all experiments
-for i, ((title, da), ax) in enumerate(
-    zip(experiment_data.items(), axes)
+# Plot each experiment
+for i, (ax, (x, y, z), title) in enumerate(
+    zip(axes, experiment_data, EXPERIMENT_NAMES)
 ):
 
     mesh = draw_map(
         ax,
-        da,
+        x,
+        y,
+        z,
         title,
         panel_label=chr(65 + i)
     )
 
 # ============================================================
-# 9. SHARED COLORBAR BELOW ALL THREE PANELS
+# 8. SHARED COLORBAR BELOW ALL THREE MAPS
 # ============================================================
 
-# Position: [left, bottom, width, height]
-# Width spans the complete three-panel figure.
-
 cax = fig.add_axes([
-    0.17,
-    0.105,
-    0.66,
-    0.035
+    0.17,   # Left
+    0.105,  # Bottom
+    0.66,   # Width
+    0.035   # Height
 ])
 
 cbar = fig.colorbar(
@@ -389,7 +377,7 @@ cbar.ax.tick_params(
 )
 
 # ============================================================
-# 10. SAVE MULTIPANEL FIGURE
+# 9. SAVE MULTIPANEL FIGURE
 # ============================================================
 
 fig.savefig(
@@ -410,9 +398,6 @@ fig.savefig(
 )
 
 plt.show()
-
 plt.close(fig)
-
-ds.close()
 
 print("\nAll figures successfully saved!")
