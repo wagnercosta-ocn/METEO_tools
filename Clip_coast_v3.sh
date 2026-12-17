@@ -10,9 +10,9 @@ set -euo pipefail
 INPUT_TXT="output_exp2_all_v2.txt"
 POLYGON_GPKG="ibi_coast_buffer40km.gpkg"
 
-# IMPORTANT: Set this to the actual polygon layer name.
-# Check with: ogrinfo -ro -so -al "$POLYGON_GPKG"
-POLYGON_LAYER="your_actual_polygon_layer"
+# Leave empty for automatic detection of the first polygon layer
+# Or specify the exact layer name manually.
+POLYGON_LAYER=""
 
 LON_COL="lon"
 LAT_COL="lat"
@@ -23,134 +23,208 @@ OUTPUT_GPKG="output_exp2_all_v2_clipped.gpkg"
 OUTPUT_TXT="output_exp2_all_v2_clipped.txt"
 
 TEMP_CSV="temp_points.csv"
-TEMP_POINTS="temp_points.gpkg"
-TEMP_POLYGON="temp_polygon.gpkg"
+TEMP_GPKG="temp_points.gpkg"
 
 # ============================================================
 # 1. CHECK INPUTS AND DEPENDENCIES
 # ============================================================
 
-for cmd in ogr2ogr ogrinfo sqlite3 awk; do
+echo "=========================================="
+echo "       GDAL SPATIAL FILTERING"
+echo "=========================================="
+
+for cmd in ogr2ogr ogrinfo awk; do
     command -v "$cmd" >/dev/null 2>&1 || {
-        echo "ERROR: $cmd is not installed."
+        echo "ERROR: $cmd not found."
         exit 1
     }
 done
 
 [[ -f "$INPUT_TXT" ]] || {
-    echo "ERROR: Input TXT not found."
+    echo "ERROR: Input TXT not found: $INPUT_TXT"
     exit 1
 }
 
 [[ -f "$POLYGON_GPKG" ]] || {
-    echo "ERROR: Polygon GPKG not found."
+    echo "ERROR: Polygon GPKG not found: $POLYGON_GPKG"
     exit 1
 }
 
-echo "GDAL version:"
+echo ""
 ogr2ogr --version
 
+# Remove previous temporary/output files
+rm -f "$TEMP_CSV" "$TEMP_GPKG"
+rm -f "$OUTPUT_GPKG" "$OUTPUT_TXT"
+
 # ============================================================
-# 2. CONVERT TAB-SEPARATED TXT TO CSV
+# 2. DETECT POLYGON LAYER
 # ============================================================
 
 echo ""
-echo "Step 1: Preparing input coordinates..."
+echo "Step 1: Detecting polygon layer..."
 
-# Convert TSV to CSV, quoting fields.
-# Assumes no embedded tabs or multiline fields.
+if [[ -z "$POLYGON_LAYER" ]]; then
 
-awk -F '\t' '
-BEGIN { OFS="," }
-{
+    POLYGON_LAYER=$(
+        ogrinfo -ro -so -al "$POLYGON_GPKG" 2>/dev/null |
+        awk '
+        /^Layer name:/ {
+            layer = substr($0, index($0, ":") + 2)
+        }
+
+        /^Geometry:/ && /Polygon/ {
+            print layer
+            exit
+        }
+        '
+    )
+
+fi
+
+if [[ -z "$POLYGON_LAYER" ]]; then
+    echo "ERROR: No polygon layer detected."
+    echo "Check with: ogrinfo -ro -so -al $POLYGON_GPKG"
+    exit 1
+fi
+
+echo "Polygon layer: $POLYGON_LAYER"
+
+# ============================================================
+# 3. CONVERT WHITESPACE TXT TO CSV
+# ============================================================
+
+echo ""
+echo "Step 2: Converting whitespace-separated TXT to CSV..."
+
+awk '
+BEGIN {
+    OFS = ","
+}
+
+NF {
+
+    # Remove Windows carriage return
     sub(/\r$/, "")
-    for (i=1; i<=NF; i++) {
+
+    # Handle possible quotes around the complete input line
+    sub(/^"/, "")
+    sub(/"$/, "")
+
+    for (i = 1; i <= NF; i++) {
+
         gsub(/"/, "\"\"", $i)
+
         $i = "\"" $i "\""
     }
+
     print
-}' "$INPUT_TXT" > "$TEMP_CSV"
+}
+' "$INPUT_TXT" > "$TEMP_CSV"
+
+echo "CSV conversion completed."
+
+echo "Checking CSV header:"
+head -1 "$TEMP_CSV"
 
 # ============================================================
-# 3. IMPORT POINTS INTO GEOPACKAGE
+# 4. IMPORT POINTS INTO GEOPACKAGE
 # ============================================================
 
 echo ""
-echo "Step 2: Importing points..."
+echo "Step 3: Importing point locations..."
 
 ogr2ogr \
     -f GPKG \
-    "$TEMP_POINTS" \
-    "CSV:$TEMP_CSV" \
+    "$TEMP_GPKG" \
+    "$TEMP_CSV" \
     -oo X_POSSIBLE_NAMES="$LON_COL" \
     -oo Y_POSSIBLE_NAMES="$LAT_COL" \
     -oo AUTODETECT_TYPE=YES \
     -a_srs "$POINTS_CRS" \
     -nln points \
     -lco GEOMETRY_NAME=geom \
+    -lco SPATIAL_INDEX=YES \
     -overwrite
 
 echo "Point import completed."
 
 # ============================================================
-# 4. REPROJECT POLYGON AND CREATE SPATIAL INDEX
+# 5. IMPORT POLYGON INTO SAME GEOPACKAGE
 # ============================================================
 
 echo ""
-echo "Step 3: Preparing polygon and spatial index..."
+echo "Step 4: Importing and reprojecting polygon..."
 
 ogr2ogr \
-    -f GPKG \
-    "$TEMP_POLYGON" \
+    -update \
+    "$TEMP_GPKG" \
     "$POLYGON_GPKG" \
     "$POLYGON_LAYER" \
     -t_srs "$POINTS_CRS" \
     -nln polygon \
     -lco GEOMETRY_NAME=geom \
-    -lco SPATIAL_INDEX=YES \
-    -overwrite
+    -lco FID=fid \
+    -lco SPATIAL_INDEX=YES
 
-# Check spatial index
-RTREE_TABLE="rtree_polygon_geom"
-
-if ! sqlite3 "$TEMP_POLYGON" \
-    "SELECT name FROM sqlite_master WHERE type='table' AND name='$RTREE_TABLE';" \
-    | grep -q "$RTREE_TABLE"; then
-
-    echo "ERROR: Spatial index was not created."
-    exit 1
-fi
-
-echo "Spatial index ready: $RTREE_TABLE"
+echo "Polygon import completed."
 
 # ============================================================
-# 5. SPATIAL FILTERING USING RTREE
+# 6. VERIFY SPATIAL INDEX
 # ============================================================
 
 echo ""
-echo "Step 4: Selecting points outside polygon..."
+echo "Step 5: Checking spatial index..."
 
-POLYGON_PATH=$(realpath "$TEMP_POLYGON")
+RTREE_TABLE="rtree_polygon_geom"
 
-# Escape double quotes in SQL identifiers
-POLYGON_PATH_SQL=${POLYGON_PATH//\"/\"\"}
+if command -v sqlite3 >/dev/null 2>&1; then
+
+    INDEX_CHECK=$(
+        sqlite3 "$TEMP_GPKG" \
+        "SELECT name FROM sqlite_master
+         WHERE type='table' AND name='$RTREE_TABLE';"
+    )
+
+    if [[ -z "$INDEX_CHECK" ]]; then
+        echo "ERROR: Polygon spatial index not found."
+        exit 1
+    fi
+
+    echo "Spatial index verified: $RTREE_TABLE"
+
+else
+
+    echo "WARNING: sqlite3 command unavailable."
+    echo "Assuming GDAL created the spatial index."
+
+fi
+
+# ============================================================
+# 7. SELECT POINTS OUTSIDE POLYGON
+# ============================================================
+
+echo ""
+echo "Step 6: Selecting points outside polygon..."
 
 SQL_QUERY="
 SELECT p.*
+
 FROM points AS p
 
 WHERE NOT EXISTS (
 
     SELECT 1
 
-    FROM \"${POLYGON_PATH_SQL}\".\"polygon\" AS a
+    FROM polygon AS a
 
-    JOIN \"${POLYGON_PATH_SQL}\".\"${RTREE_TABLE}\" AS r
+    JOIN $RTREE_TABLE AS r
         ON a.fid = r.id
 
     WHERE
         r.minx <= ST_X(p.geom)
         AND r.maxx >= ST_X(p.geom)
+
         AND r.miny <= ST_Y(p.geom)
         AND r.maxy >= ST_Y(p.geom)
 
@@ -162,7 +236,7 @@ WHERE NOT EXISTS (
 ogr2ogr \
     -f GPKG \
     "$OUTPUT_GPKG" \
-    "$TEMP_POINTS" \
+    "$TEMP_GPKG" \
     -dialect INDIRECT_SQLITE \
     -sql "$SQL_QUERY" \
     -nln points_outside \
@@ -172,21 +246,44 @@ ogr2ogr \
 echo "Spatial filtering completed."
 
 # ============================================================
-# 6. EXPORT RESULTS TO TXT
+# 8. EXPORT OUTSIDE POINTS TO TXT
 # ============================================================
 
 echo ""
-echo "Step 5: Exporting outside points..."
+echo "Step 7: Exporting outside points..."
 
 ogr2ogr \
     -f CSV \
     "$OUTPUT_TXT" \
     "$OUTPUT_GPKG" \
     points_outside \
-    -lco SEPARATOR=TAB
+    -lco SEPARATOR=SPACE \
+    -lco GEOMETRY=NONE
+
+echo "TXT export completed."
 
 # ============================================================
-# 7. SUMMARY
+# 9. COUNT RESULTS
+# ============================================================
+
+echo ""
+echo "Step 8: Counting exported points..."
+
+ogrinfo -ro -so "$OUTPUT_GPKG" points_outside |
+grep -E "Feature Count|Geometry"
+
+# ============================================================
+# 10. CLEAN TEMPORARY FILES
+# ============================================================
+
+echo ""
+echo "Cleaning temporary files..."
+
+rm -f "$TEMP_CSV"
+rm -f "$TEMP_GPKG"
+
+# ============================================================
+# 11. FINAL SUMMARY
 # ============================================================
 
 echo ""
@@ -195,17 +292,16 @@ echo "          PROCESSING COMPLETED"
 echo "=========================================="
 
 echo "Input TXT:       $INPUT_TXT"
-echo "Polygon:         $POLYGON_GPKG"
+echo "Polygon GPKG:    $POLYGON_GPKG"
 echo "Polygon layer:   $POLYGON_LAYER"
 
 echo ""
 echo "Output files:"
-echo "$OUTPUT_GPKG"
-echo "$OUTPUT_TXT"
+echo "  $OUTPUT_GPKG"
+echo "  $OUTPUT_TXT"
 
 echo ""
-echo "Cleaning temporary files..."
-
-rm -f "$TEMP_CSV" "$TEMP_POINTS" "$TEMP_POLYGON"
+echo "All points outside the polygon exported."
+echo "Boundary points are included as outside."
 
 echo "=========================================="
