@@ -173,32 +173,41 @@ echo "Polygon import completed."
 # 6. VERIFY SPATIAL INDEX
 # ============================================================
 
+
+# ============================================================
+# 6. SELECT POINTS OUTSIDE POLYGON
+# ============================================================
+
 echo ""
-echo "Step 5: Checking spatial index..."
+echo "Step 6: Selecting points outside polygon..."
 
-RTREE_TABLE="rtree_polygon_geom"
+SQL_QUERY="
+SELECT p.*
 
-if command -v sqlite3 >/dev/null 2>&1; then
+FROM points AS p
 
-    INDEX_CHECK=$(
-        sqlite3 "$TEMP_GPKG" \
-        "SELECT name FROM sqlite_master
-         WHERE type='table' AND name='$RTREE_TABLE';"
-    )
+WHERE NOT EXISTS (
 
-    if [[ -z "$INDEX_CHECK" ]]; then
-        echo "ERROR: Polygon spatial index not found."
-        exit 1
-    fi
+    SELECT 1
 
-    echo "Spatial index verified: $RTREE_TABLE"
+    FROM polygon AS a
 
-else
+    WHERE ST_Within(p.geom, a.geom)
 
-    echo "WARNING: sqlite3 command unavailable."
-    echo "Assuming GDAL created the spatial index."
+)
+"
 
-fi
+ogr2ogr \
+    -f GPKG \
+    "$OUTPUT_GPKG" \
+    "$TEMP_GPKG" \
+    -dialect SQLite \
+    -sql "$SQL_QUERY" \
+    -nln points_outside \
+    -progress \
+    -overwrite
+
+echo "Spatial filtering completed."
 
 # ============================================================
 # 7. SELECT POINTS OUTSIDE POLYGON
